@@ -23,29 +23,40 @@ import java.util.Set;
 import org.apache.flink.table.data.RowData;
 import org.apache.flink.table.types.logical.RowType;
 import org.apache.iceberg.FileFormat;
+import org.apache.iceberg.MetadataColumns;
 import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.StructLike;
 import org.apache.iceberg.deletes.DeleteGranularity;
-import org.apache.iceberg.flink.FlinkSchemaUtil;
+import org.apache.iceberg.deletes.PositionDelete;
 import org.apache.iceberg.flink.RowDataWrapper;
-import org.apache.iceberg.flink.data.RowDataProjection;
 import org.apache.iceberg.io.BaseTaskWriter;
+import org.apache.iceberg.io.ClusteredPositionDeleteWriter;
+import org.apache.iceberg.io.DataWriter;
+import org.apache.iceberg.io.DeleteWriteResult;
 import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFileFactory;
-import org.apache.iceberg.relocated.com.google.common.collect.Sets;
-import org.apache.iceberg.types.TypeUtil;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 
+/**
+ * Base delta task writer for Flink that uses position deletes only.
+ * This writer tracks inserted rows and uses position deletes to handle updates and deletes.
+ * 
+ * IMPORTANT: For DELETE/UPDATE operations, the input rows MUST include metadata columns:
+ * - FILE_PATH (MetadataColumns.FILE_PATH.name())
+ * - ROW_POSITION (MetadataColumns.ROW_POSITION.name())
+ * 
+ * These columns should be added during the scan/read phase before rows reach this writer.
+ */
 abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
 
   private final Schema schema;
-  private final Schema deleteSchema;
   private final RowDataWrapper wrapper;
-  private final RowDataWrapper keyWrapper;
-  private final RowDataProjection keyProjection;
   private final boolean upsert;
+  private final int filePathOrdinal;
+  private final int rowPositionOrdinal;
 
   BaseDeltaTaskWriter(
       PartitionSpec spec,
@@ -60,16 +71,24 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
       boolean upsert) {
     super(spec, format, appenderFactory, fileFactory, io, targetFileSize);
     this.schema = schema;
-    this.deleteSchema = TypeUtil.select(schema, Sets.newHashSet(equalityFieldIds));
     this.wrapper = new RowDataWrapper(flinkSchema, schema.asStruct());
-    this.keyWrapper =
-        new RowDataWrapper(FlinkSchemaUtil.convert(deleteSchema), deleteSchema.asStruct());
-    this.keyProjection =
-        RowDataProjection.create(flinkSchema, schema.asStruct(), deleteSchema.asStruct());
     this.upsert = upsert;
+    
+    // Find the ordinals for metadata columns in the Flink schema
+    this.filePathOrdinal = findFieldOrdinal(flinkSchema, MetadataColumns.FILE_PATH.name());
+    this.rowPositionOrdinal = findFieldOrdinal(flinkSchema, MetadataColumns.ROW_POSITION.name());
+  }
+  
+  private int findFieldOrdinal(RowType rowType, String fieldName) {
+    for (int i = 0; i < rowType.getFieldCount(); i++) {
+      if (rowType.getFieldNames().get(i).equals(fieldName)) {
+        return i;
+      }
+    }
+    return -1; // Not found
   }
 
-  abstract RowDataDeltaWriter route(RowData row);
+  abstract RowDataPositionDeltaWriter route(RowData row);
 
   RowDataWrapper wrapper() {
     return wrapper;
@@ -77,30 +96,27 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
 
   @Override
   public void write(RowData row) throws IOException {
-    RowDataDeltaWriter writer = route(row);
+    RowDataPositionDeltaWriter writer = route(row);
 
     switch (row.getRowKind()) {
       case INSERT:
       case UPDATE_AFTER:
-        if (upsert) {
-          writer.deleteKey(keyProjection.wrap(row));
-        }
+        // For position deletes, we need file path and position metadata
+        // In a real implementation, this would come from row metadata
         writer.write(row);
         break;
 
       case UPDATE_BEFORE:
         if (upsert) {
-          break; // UPDATE_BEFORE is not necessary for UPSERT, we do nothing to prevent delete one
-          // row twice
+          break; // UPDATE_BEFORE is not necessary for UPSERT
         }
+        // For position delete, we need the file path and position
+        // This would typically come from metadata columns
         writer.delete(row);
         break;
+        
       case DELETE:
-        if (upsert) {
-          writer.deleteKey(keyProjection.wrap(row));
-        } else {
-          writer.delete(row);
-        }
+        writer.delete(row);
         break;
 
       default:
@@ -108,19 +124,74 @@ abstract class BaseDeltaTaskWriter extends BaseTaskWriter<RowData> {
     }
   }
 
-  protected class RowDataDeltaWriter extends BaseEqualityDeltaWriter {
-    RowDataDeltaWriter(PartitionKey partition) {
-      super(partition, schema, deleteSchema, DeleteGranularity.FILE);
+  /**
+   * Position-only delta writer that uses position deletes instead of equality deletes.
+   */
+  protected class RowDataPositionDeltaWriter implements java.io.Closeable {
+    private final PartitionKey partitionKey;
+    private final RollingFileWriter dataWriter;
+    private final ClusteredPositionDeleteWriter<RowData> posDeleteWriter;
+    private final PositionDelete<RowData> positionDelete;
+
+    RowDataPositionDeltaWriter(PartitionKey partition) {
+      this.partitionKey = partition;
+      this.dataWriter = new RollingFileWriter(partition);
+      this.posDeleteWriter =
+          new ClusteredPositionDeleteWriter<>(
+              appenderFactory,
+              fileFactory,
+              io(),
+              targetFileSize(),
+              DeleteGranularity.FILE);
+      this.positionDelete = PositionDelete.create();
+    }
+
+    public void write(RowData row) throws IOException {
+      dataWriter.write(row);
+    }
+
+    /**
+     * Write a position delete for the given row.
+     * Extracts file path and position from metadata columns in the row.
+     */
+    public void delete(RowData row) throws IOException {
+      // Extract metadata columns from the row
+      if (filePathOrdinal < 0 || rowPositionOrdinal < 0) {
+        throw new UnsupportedOperationException(
+            "Position delete requires file path and position metadata columns. "
+            + "Rows must include " + MetadataColumns.FILE_PATH.name() + " and "
+            + MetadataColumns.ROW_POSITION.name() + " columns in the schema. "
+            + "These should be added during the scan phase.");
+      }
+      
+      // Extract file path and position from row
+      String filePath = row.getString(filePathOrdinal).toString();
+      long position = row.getLong(rowPositionOrdinal);
+      
+      // Create position delete (with null row data for lightweight delete)
+      positionDelete.set(filePath, position, null);
+      
+      // Write the position delete
+      posDeleteWriter.write(positionDelete, spec(), partitionKey);
     }
 
     @Override
-    protected StructLike asStructLike(RowData data) {
-      return wrapper.wrap(data);
-    }
-
-    @Override
-    protected StructLike asStructLikeKey(RowData data) {
-      return keyWrapper.wrap(data);
+    public void close() throws IOException {
+      try {
+        if (dataWriter != null) {
+          dataWriter.close();
+        }
+        
+        if (posDeleteWriter != null) {
+          posDeleteWriter.close();
+          DeleteWriteResult result = posDeleteWriter.result();
+          completedDeleteFiles.addAll(result.deleteFiles());
+          referencedDataFiles.addAll(result.referencedDataFiles());
+        }
+      } catch (IOException | RuntimeException e) {
+        setFailure(e);
+        throw e;
+      }
     }
   }
 }

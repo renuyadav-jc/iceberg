@@ -24,6 +24,7 @@ import static org.apache.iceberg.TableProperties.ORC_COMPRESSION;
 import static org.apache.iceberg.TableProperties.ORC_COMPRESSION_STRATEGY;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION;
 import static org.apache.iceberg.TableProperties.PARQUET_COMPRESSION_LEVEL;
+import static org.apache.iceberg.TableProperties.WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS;
 
 import java.util.List;
 import java.util.Map;
@@ -144,6 +145,10 @@ public class SinkUtil {
       default:
         throw new IllegalArgumentException(String.format("Unknown file format %s", format));
     }
+
+    writeProperties.put(
+        WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS,
+        String.valueOf(conf.fanoutMaxOpenPartitionWriters()));
 
     return writeProperties;
   }

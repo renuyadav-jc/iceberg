@@ -30,7 +30,7 @@ import org.apache.iceberg.io.FileIO;
 import org.apache.iceberg.io.OutputFileFactory;
 
 class UnpartitionedDeltaWriter extends BaseDeltaTaskWriter {
-  private final RowDataDeltaWriter writer;
+  private final RowDataPositionDeltaWriter writer;
 
   UnpartitionedDeltaWriter(
       PartitionSpec spec,
@@ -54,11 +54,11 @@ class UnpartitionedDeltaWriter extends BaseDeltaTaskWriter {
         flinkSchema,
         equalityFieldIds,
         upsert);
-    this.writer = new RowDataDeltaWriter(null);
+    this.writer = new RowDataPositionDeltaWriter(null);
   }
 
   @Override
-  RowDataDeltaWriter route(RowData row) {
+  RowDataPositionDeltaWriter route(RowData row) {
     return writer;
   }
 

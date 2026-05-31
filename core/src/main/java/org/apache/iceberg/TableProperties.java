@@ -343,6 +343,17 @@ public class TableProperties {
   public static final String WRITE_DISTRIBUTION_MODE_HASH = "hash";
   public static final String WRITE_DISTRIBUTION_MODE_RANGE = "range";
 
+  /**
+   * Limits how many partition writers a fanout task writer keeps open at once (e.g. Flink sink).
+   * When exceeded, the least-recently-used open partition writer is closed and its data file
+   * completed; a later row for that partition opens a new writer. Use {@code 0} for unlimited
+   * (default).
+   */
+  public static final String WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS =
+      "write.fanout.max-open-partition-writers";
+
+  public static final int WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS_DEFAULT = 0;
+
   public static final String GC_ENABLED = "gc.enabled";
   public static final boolean GC_ENABLED_DEFAULT = true;
 

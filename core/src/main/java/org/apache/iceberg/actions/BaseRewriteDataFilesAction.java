@@ -69,6 +69,7 @@ public abstract class BaseRewriteDataFilesAction<ThisT>
   private int splitLookback;
   private long splitOpenFileCost;
   private boolean useStartingSequenceNumber;
+  private String rewriteJobName;
 
   protected BaseRewriteDataFilesAction(Table table) {
     this.table = table;
@@ -216,6 +217,22 @@ public abstract class BaseRewriteDataFilesAction<ThisT>
     return this;
   }
 
+  /**
+   * Sets an optional job name used when rewriting data files (for example, as the Flink job name
+   * for {@code DataStream#executeAndCollect}). When unset, engines use their default naming.
+   *
+   * @param jobName rewrite job name, or null to use the default
+   * @return this for method chaining
+   */
+  public ThisT rewriteJobName(String jobName) {
+    this.rewriteJobName = jobName;
+    return self();
+  }
+
+  protected String rewriteJobNameOrNull() {
+    return rewriteJobName;
+  }
+
   @Override
   public RewriteDataFilesActionResult execute() {
     CloseableIterable<FileScanTask> fileScanTasks = null;
@@ -273,7 +290,7 @@ public abstract class BaseRewriteDataFilesAction<ThisT>
       return RewriteDataFilesActionResult.empty();
     }
 
-    List<DataFile> addedDataFiles = rewriteDataForTasks(combinedScanTasks);
+    List<DataFile> addedDataFiles = rewriteDataForTasks(combinedScanTasks, rewriteJobName);
     List<DataFile> currentDataFiles =
         combinedScanTasks.stream()
             .flatMap(tasks -> tasks.files().stream().map(FileScanTask::file))
@@ -357,5 +374,12 @@ public abstract class BaseRewriteDataFilesAction<ThisT>
 
   protected abstract FileIO fileIO();
 
-  protected abstract List<DataFile> rewriteDataForTasks(List<CombinedScanTask> combinedScanTask);
+  /**
+   * Rewrites the given combined scan tasks into new data files.
+   *
+   * @param combinedScanTask scan tasks to rewrite
+   * @param rewriteJobName optional job name for the rewrite execution (engine-specific; may be null)
+   */
+  protected abstract List<DataFile> rewriteDataForTasks(
+      List<CombinedScanTask> combinedScanTask, String rewriteJobName);
 }

@@ -172,6 +172,19 @@ public class FlinkWriteConf {
     return DistributionMode.fromName(modeName);
   }
 
+  /**
+   * Maximum open partition writers per fanout task writer. {@code 0} means unlimited. See {@link
+   * org.apache.iceberg.TableProperties#WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS}.
+   */
+  public int fanoutMaxOpenPartitionWriters() {
+    return confParser
+        .intConf()
+        .option(FlinkWriteOptions.FANOUT_MAX_OPEN_PARTITION_WRITERS.key())
+        .tableProperty(TableProperties.WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS)
+        .defaultValue(TableProperties.WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS_DEFAULT)
+        .parse();
+  }
+
   public StatisticsType rangeDistributionStatisticsType() {
     String name =
         confParser

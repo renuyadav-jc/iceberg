@@ -50,14 +50,15 @@ public class RewriteDataFilesAction extends BaseRewriteDataFilesAction<RewriteDa
   }
 
   @Override
-  protected List<DataFile> rewriteDataForTasks(List<CombinedScanTask> combinedScanTasks) {
+  protected List<DataFile> rewriteDataForTasks(
+      List<CombinedScanTask> combinedScanTasks, String rewriteJobName) {
     int size = combinedScanTasks.size();
     int parallelism = Math.min(size, maxParallelism);
     DataStream<CombinedScanTask> dataStream = env.fromCollection(combinedScanTasks);
     RowDataRewriter rowDataRewriter =
         new RowDataRewriter(table(), caseSensitive(), fileIO(), encryptionManager());
     try {
-      return rowDataRewriter.rewriteDataForTasks(dataStream, parallelism);
+      return rowDataRewriter.rewriteDataForTasks(dataStream, parallelism, rewriteJobName);
     } catch (Exception e) {
       throw new RuntimeException("Rewrite data file error.", e);
     }
@@ -66,6 +67,14 @@ public class RewriteDataFilesAction extends BaseRewriteDataFilesAction<RewriteDa
   @Override
   protected RewriteDataFilesAction self() {
     return this;
+  }
+
+  /**
+   * Bean-style alias for {@link #rewriteJobName(String)} (Flink job name for the rewrite
+   * mini-job).
+   */
+  public RewriteDataFilesAction setRewriteJobName(String jobName) {
+    return rewriteJobName(jobName);
   }
 
   public RewriteDataFilesAction maxParallelism(int parallelism) {

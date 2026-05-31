@@ -81,6 +81,10 @@ public class FlinkWriteOptions {
   public static final ConfigOption<Integer> WRITE_PARALLELISM =
       ConfigOptions.key("write-parallelism").intType().noDefaultValue();
 
+  /** Overrides {@link org.apache.iceberg.TableProperties#WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS}. */
+  public static final ConfigOption<Integer> FANOUT_MAX_OPEN_PARTITION_WRITERS =
+      ConfigOptions.key("fanout-max-open-partition-writers").intType().noDefaultValue();
+
   public static final ConfigOption<Boolean> COMPACTION_ENABLE =
       ConfigOptions.key("compaction-enabled").booleanType().defaultValue(false);
 

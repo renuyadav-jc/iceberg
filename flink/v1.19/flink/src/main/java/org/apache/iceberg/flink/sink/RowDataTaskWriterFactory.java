@@ -29,6 +29,7 @@ import org.apache.iceberg.PartitionKey;
 import org.apache.iceberg.PartitionSpec;
 import org.apache.iceberg.Schema;
 import org.apache.iceberg.Table;
+import org.apache.iceberg.TableProperties;
 import org.apache.iceberg.flink.RowDataWrapper;
 import org.apache.iceberg.io.FileAppenderFactory;
 import org.apache.iceberg.io.FileIO;
@@ -40,6 +41,7 @@ import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Sets;
 import org.apache.iceberg.types.TypeUtil;
 import org.apache.iceberg.util.ArrayUtil;
+import org.apache.iceberg.util.PropertyUtil;
 import org.apache.iceberg.util.SerializableSupplier;
 
 public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
@@ -52,6 +54,7 @@ public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
   private final Set<Integer> equalityFieldIds;
   private final boolean upsert;
   private final FileAppenderFactory<RowData> appenderFactory;
+  private final int fanoutMaxOpenPartitionWriters;
 
   private transient OutputFileFactory outputFileFactory;
 
@@ -120,6 +123,13 @@ public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
     this.format = format;
     this.equalityFieldIds = equalityFieldIds != null ? Sets.newHashSet(equalityFieldIds) : null;
     this.upsert = upsert;
+    this.fanoutMaxOpenPartitionWriters =
+        Math.max(
+            0,
+            PropertyUtil.propertyAsInt(
+                writeProperties,
+                TableProperties.WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS,
+                TableProperties.WRITE_FANOUT_MAX_OPEN_PARTITION_WRITERS_DEFAULT));
 
     if (equalityFieldIds == null || equalityFieldIds.isEmpty()) {
       this.appenderFactory =
@@ -202,10 +212,12 @@ public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
             tableSupplier.get().io(),
             targetFileSizeBytes,
             schema,
-            flinkSchema);
+            flinkSchema,
+            fanoutMaxOpenPartitionWriters);
       }
     } else {
-      // Initialize a task writer to write both INSERT and equality DELETE.
+      // Initialize a task writer to write both INSERT and position DELETE.
+      // Position deletes require file path and position metadata in the row data.
       if (spec.isUnpartitioned()) {
         return new UnpartitionedDeltaWriter(
             spec,
@@ -253,8 +265,16 @@ public class RowDataTaskWriterFactory implements TaskWriterFactory<RowData> {
         FileIO io,
         long targetFileSize,
         Schema schema,
-        RowType flinkSchema) {
-      super(spec, format, appenderFactory, fileFactory, io, targetFileSize);
+        RowType flinkSchema,
+        int fanoutMaxOpenPartitionWriters) {
+      super(
+          spec,
+          format,
+          appenderFactory,
+          fileFactory,
+          io,
+          targetFileSize,
+          fanoutMaxOpenPartitionWriters);
       this.partitionKey = new PartitionKey(spec, schema);
       this.rowDataWrapper = new RowDataWrapper(flinkSchema, schema.asStruct());
     }

@@ -89,11 +89,27 @@ public class RowDataRewriter {
 
   public List<DataFile> rewriteDataForTasks(
       DataStream<CombinedScanTask> dataStream, int parallelism) throws Exception {
+    return rewriteDataForTasks(dataStream, parallelism, null);
+  }
+
+  /**
+   * Rewrites combined scan tasks, using an optional Flink job name for the local mini-job.
+   *
+   * @param rewriteJobName optional Flink job name for {@code DataStream#executeAndCollect}; when
+   *     null or empty, defaults to {@code "Rewrite table :" + tableName}
+   */
+  public List<DataFile> rewriteDataForTasks(
+      DataStream<CombinedScanTask> dataStream, int parallelism, String rewriteJobName)
+      throws Exception {
     RewriteMap map =
         new RewriteMap(
             schema, nameMapping, io, caseSensitive, encryptionManager, taskWriterFactory);
     DataStream<List<DataFile>> ds = dataStream.map(map).setParallelism(parallelism);
-    return Lists.newArrayList(ds.executeAndCollect("Rewrite table :" + tableName)).stream()
+    String jobName =
+        (rewriteJobName != null && !rewriteJobName.isEmpty())
+            ? rewriteJobName
+            : "Rewrite table :" + tableName;
+    return Lists.newArrayList(ds.executeAndCollect(jobName)).stream()
         .flatMap(Collection::stream)
         .collect(Collectors.toList());
   }

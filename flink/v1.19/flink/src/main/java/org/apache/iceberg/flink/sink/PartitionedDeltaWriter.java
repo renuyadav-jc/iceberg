@@ -38,7 +38,7 @@ class PartitionedDeltaWriter extends BaseDeltaTaskWriter {
 
   private final PartitionKey partitionKey;
 
-  private final Map<PartitionKey, RowDataDeltaWriter> writers = Maps.newHashMap();
+  private final Map<PartitionKey, RowDataPositionDeltaWriter> writers = Maps.newHashMap();
 
   PartitionedDeltaWriter(
       PartitionSpec spec,
@@ -66,15 +66,15 @@ class PartitionedDeltaWriter extends BaseDeltaTaskWriter {
   }
 
   @Override
-  RowDataDeltaWriter route(RowData row) {
+  RowDataPositionDeltaWriter route(RowData row) {
     partitionKey.partition(wrapper().wrap(row));
 
-    RowDataDeltaWriter writer = writers.get(partitionKey);
+    RowDataPositionDeltaWriter writer = writers.get(partitionKey);
     if (writer == null) {
       // NOTICE: we need to copy a new partition key here, in case of messing up the keys in
       // writers.
       PartitionKey copiedKey = partitionKey.copy();
-      writer = new RowDataDeltaWriter(copiedKey);
+      writer = new RowDataPositionDeltaWriter(copiedKey);
       writers.put(copiedKey, writer);
     }
 
@@ -87,11 +87,11 @@ class PartitionedDeltaWriter extends BaseDeltaTaskWriter {
       Tasks.foreach(writers.values())
           .throwFailureWhenFinished()
           .noRetry()
-          .run(RowDataDeltaWriter::close, IOException.class);
+          .run(RowDataPositionDeltaWriter::close, IOException.class);
 
       writers.clear();
     } catch (IOException e) {
-      throw new UncheckedIOException("Failed to close equality delta writer", e);
+      throw new UncheckedIOException("Failed to close position delta writer", e);
     }
   }
 }
